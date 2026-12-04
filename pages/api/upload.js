@@ -15,14 +15,29 @@ export default async function handler(req, res) {
     const rawFiles = Object.values(files).flat();
     if (!rawFiles.length) return res.status(400).json({ ok: false, error: { code: 'EMPTY_UPLOAD', message: 'At least one PDF is required' } });
 
+    const maxFiles = Number(process.env.MAX_PDF_FILES || 10);
+    const maxBytes = Number(process.env.MAX_UPLOAD_BYTES || 20971520);
+    const maxPages = Number(process.env.MAX_PDF_PAGES || 500);
+    if (rawFiles.length > maxFiles) {
+      return res.status(400).json({ ok: false, error: { code: 'TOO_MANY_FILES', message: `Maximum ${maxFiles} PDF files per upload` } });
+    }
+
     const uploaded = [];
     for (const file of rawFiles) {
+      if (file.size > maxBytes) {
+        uploaded.push({ name: file.originalFilename, status: 'failed', error: `PDF exceeds the ${Math.floor(maxBytes / 1048576)} MB upload limit` });
+        continue;
+      }
       if (file.mimetype !== 'application/pdf' || !file.originalFilename?.toLowerCase().endsWith('.pdf')) {
         uploaded.push({ name: file.originalFilename, status: 'failed', error: 'Only PDF files are supported' });
         continue;
       }
       const buffer = await fs.promises.readFile(file.filepath);
       const parsed = await parsePdf(buffer);
+      if (parsed.pageCount > maxPages) {
+        uploaded.push({ name: file.originalFilename, status: 'failed', error: `PDF exceeds the ${maxPages}-page limit` });
+        continue;
+      }
       if (!parsed.ok) {
         uploaded.push({ name: file.originalFilename, status: 'failed', error: parsed.error });
         continue;
