@@ -18,41 +18,17 @@ export default function HomePage() {
   const [pendingFiles,setPendingFiles]=useState([]);
   const [uploading,setUploading]=useState(false);
   const [uploadStatus,setUploadStatus]=useState('');
-  const [pageLoading,setPageLoading]=useState(true);
   const fileRef=useRef();
   const bottomRef=useRef();
 
   async function api(path,options={}) { const r=await fetch(path,options); if(r.status===401){window.location.href='/login';throw new Error('Authentication required');} return r; }
-  async function loadAll(showOverlay=false) {
-    if (showOverlay) setPageLoading(true);
-    try {
-      const [c,d]=await Promise.all([api('/api/conversations'),api('/api/documents')]);
-      const [conversationData,documentData]=await Promise.all([c.json(),d.json()]);
-      setConversations(conversationData.data||[]);
-      setDocuments(documentData.data||[]);
-    } finally {
-      if (showOverlay) {
-        await new Promise((resolve)=>setTimeout(resolve,450));
-        setPageLoading(false);
-      }
-    }
+  async function loadAll() {
+    const [c,d]=await Promise.all([api('/api/conversations'),api('/api/documents')]);
+    setConversations((await c.json()).data||[]); setDocuments((await d.json()).data||[]);
   }
-
-  async function refreshWithPageLoader() {
-    setPageLoading(true);
-    try {
-      await loadAll(false);
-      await new Promise((resolve)=>setTimeout(resolve,450));
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setPageLoading(false);
-    }
-  }
-
   useEffect(() => {
     let active = true;
-    loadAll(true).catch((e) => { if (active) setError(e.message); });
+    loadAll().catch((e) => { if (active) setError(e.message); });
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -109,7 +85,7 @@ export default function HomePage() {
       }
 
       setPendingFiles([]);
-      await refreshWithPageLoader();
+      await loadAll();
     } catch (e) {
       setError(e.message);
       setUploadStatus('Upload could not be completed');
@@ -129,7 +105,7 @@ export default function HomePage() {
       if(!j.ok) throw new Error(j.error?.message || 'Text upload failed');
       setPastedText('');
       setUploadStatus('Text source added successfully');
-      await refreshWithPageLoader();
+      await loadAll();
     } catch (e) {
       setError(e.message);
       setUploadStatus('Text upload could not be completed');
@@ -175,14 +151,7 @@ export default function HomePage() {
 
   async function copyAnswer(text){await navigator.clipboard.writeText(text)}
 
-  async function openKnowledgePanel(){
-    const willOpen=!uploadOpen;
-    setUploadOpen(willOpen);
-    if(willOpen) await refreshWithPageLoader();
-  }
-
   return <main className="app-shell">
-    {pageLoading&&<div className="page-loading-overlay" role="status" aria-live="polite" aria-label="Loading documents and conversations"><div className="page-loader"><span className="page-loader-ring"/><span className="page-loader-logo">A</span><span className="page-loader-text">Loading your workspace…</span></div></div>}
     <aside className={`sidebar ${sidebarOpen?'open':''}`}>
       <div className="brand"><span className="brand-mark">A</span>Document AI</div>
       <button className="new-chat" onClick={newConversation}>＋ New conversation</button>
@@ -191,7 +160,7 @@ export default function HomePage() {
       </div>
     </aside>
     <section className="workspace">
-      <header className="topbar"><button className="icon-button" style={{display:'none'}} onClick={()=>setSidebarOpen(true)}>☰</button><h2>{conversationId?'Document chat':'New conversation'}</h2><div className="top-actions"><button className="ghost-button" onClick={openKnowledgePanel}>＋ Add knowledge</button><button className="ghost-button" onClick={()=>window.location.href='/documents'}>Documents</button></div></header>
+      <header className="topbar"><button className="icon-button" style={{display:'none'}} onClick={()=>setSidebarOpen(true)}>☰</button><h2>{conversationId?'Document chat':'New conversation'}</h2><div className="top-actions"><button className="ghost-button" onClick={()=>setUploadOpen(!uploadOpen)}>＋ Add knowledge</button><button className="ghost-button" onClick={()=>window.location.href='/documents'}>Documents</button></div></header>
       {uploadOpen&&<div className="upload-panel"><h3>Add knowledge</h3>
         <input ref={fileRef} type="file" accept="application/pdf" multiple disabled={uploading} onChange={(e)=>setPendingFiles(Array.from(e.target.files||[]))}/>
         {pendingFiles.length>0&&<div className="pending-files">{pendingFiles.map((file)=><div className="source-chip" key={`${file.name}-${file.size}`}>{file.name}<button aria-label={`Remove ${file.name}`} onClick={()=>setPendingFiles(pendingFiles.filter((item)=>item!==file))}>×</button></div>)}</div>}
