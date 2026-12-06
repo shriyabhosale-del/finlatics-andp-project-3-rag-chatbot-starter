@@ -56,14 +56,33 @@ export default function HomePage() {
     setUploadStatus(`Extracting and chunking ${selectedFiles.length} PDF${selectedFiles.length === 1 ? '' : 's'}…`);
 
     try {
-      const form=new FormData(); selectedFiles.forEach((f)=>form.append('files',f));
-      const r=await api('/api/upload',{method:'POST',body:form});
-      const j=await r.json();
-      if(!j.ok) throw new Error(j.error?.message || 'PDF upload failed');
+      const failures=[];
+      let successCount=0;
 
-      const failures=(j.data||[]).filter((item)=>item.status==='failed');
-      if (failures.length) setError(failures.map((item)=>`${item.name}: ${item.error}`).join('\n'));
-      else setUploadStatus(`Successfully processed ${j.data.length} PDF${j.data.length === 1 ? '' : 's'}`);
+      for (let index=0; index<selectedFiles.length; index+=1) {
+        const file=selectedFiles[index];
+        setUploadStatus(`Processing ${index+1} of ${selectedFiles.length}: ${file.name} — extracting, chunking, and indexing…`);
+
+        const form=new FormData();
+        form.append('files',file);
+        const r=await api('/api/upload',{method:'POST',body:form});
+        const j=await r.json();
+
+        if(!j.ok) {
+          failures.push({ name:file.name, error:j.error?.message || 'PDF upload failed' });
+        } else {
+          const failure=(j.data||[]).find((item)=>item.status==='failed');
+          if(failure) failures.push(failure);
+          else successCount+=1;
+        }
+      }
+
+      if (failures.length) {
+        setError(failures.map((item)=>`${item.name}: ${item.error}`).join('\n'));
+        setUploadStatus(`Processed ${successCount} of ${selectedFiles.length} PDF${selectedFiles.length === 1 ? '' : 's'}`);
+      } else {
+        setUploadStatus(`Successfully processed ${successCount} PDF${successCount === 1 ? '' : 's'}`);
+      }
 
       setPendingFiles([]);
       await loadAll();
