@@ -15,6 +15,9 @@ export default function HomePage() {
   const [pastedText,setPastedText]=useState('');
   const [error,setError]=useState('');
   const [sidebarOpen,setSidebarOpen]=useState(false);
+  const [pendingFiles,setPendingFiles]=useState([]);
+  const [uploading,setUploading]=useState(false);
+  const [uploadStatus,setUploadStatus]=useState('');
   const fileRef=useRef();
   const bottomRef=useRef();
 
@@ -45,14 +48,51 @@ export default function HomePage() {
   async function deleteConversation(id) { if(!window.confirm('Delete this conversation?'))return; await api(`/api/conversations?id=${encodeURIComponent(id)}`,{method:'DELETE'}); if(conversationId===id){setConversationId(null);setMessages([]);} loadAll(); }
 
   async function uploadFiles(files) {
-    setError(''); const form=new FormData(); [...files].forEach((f)=>form.append('files',f));
-    const r=await api('/api/upload',{method:'POST',body:form}); const j=await r.json();
-    if(!j.ok){setError(j.error.message);return;} await loadAll();
+    const selectedFiles = Array.from(files || []);
+    if (!selectedFiles.length) return;
+
+    setError('');
+    setUploading(true);
+    setUploadStatus(`Extracting and chunking ${selectedFiles.length} PDF${selectedFiles.length === 1 ? '' : 's'}…`);
+
+    try {
+      const form=new FormData(); selectedFiles.forEach((f)=>form.append('files',f));
+      const r=await api('/api/upload',{method:'POST',body:form});
+      const j=await r.json();
+      if(!j.ok) throw new Error(j.error?.message || 'PDF upload failed');
+
+      const failures=(j.data||[]).filter((item)=>item.status==='failed');
+      if (failures.length) setError(failures.map((item)=>`${item.name}: ${item.error}`).join('\n'));
+      else setUploadStatus(`Successfully processed ${j.data.length} PDF${j.data.length === 1 ? '' : 's'}`);
+
+      setPendingFiles([]);
+      await loadAll();
+    } catch (e) {
+      setError(e.message);
+      setUploadStatus('Upload could not be completed');
+    } finally {
+      setUploading(false);
+    }
   }
   async function addText(){
-    if(!pastedText.trim())return; setError('');
-    const r=await api('/api/text-document',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:textName,text:pastedText})});
-    const j=await r.json(); if(j.ok){setPastedText('');setUploadOpen(false);await loadAll();} else setError(j.error.message);
+    if(!pastedText.trim())return;
+    setError('');
+    setUploading(true);
+    setUploadStatus('Chunking pasted text…');
+
+    try {
+      const r=await api('/api/text-document',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:textName,text:pastedText})});
+      const j=await r.json();
+      if(!j.ok) throw new Error(j.error?.message || 'Text upload failed');
+      setPastedText('');
+      setUploadStatus('Text source added successfully');
+      await loadAll();
+    } catch (e) {
+      setError(e.message);
+      setUploadStatus('Text upload could not be completed');
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function sendQuestion(text=question) {
@@ -102,7 +142,15 @@ export default function HomePage() {
     </aside>
     <section className="workspace">
       <header className="topbar"><button className="icon-button" style={{display:'none'}} onClick={()=>setSidebarOpen(true)}>☰</button><h2>{conversationId?'Document chat':'New conversation'}</h2><div className="top-actions"><button className="ghost-button" onClick={()=>setUploadOpen(!uploadOpen)}>＋ Add knowledge</button><button className="ghost-button" onClick={()=>window.location.href='/documents'}>Documents</button></div></header>
-      {uploadOpen&&<div className="upload-panel"><h3>Add knowledge</h3><input ref={fileRef} type="file" accept="application/pdf" multiple onChange={(e)=>e.target.files&&uploadFiles(e.target.files)} /><p className="document-status">PDF files up to 20 MB</p><hr/><div className="text-row"><input value={textName} onChange={(e)=>setTextName(e.target.value)} placeholder="Source name"/><textarea value={pastedText} onChange={(e)=>setPastedText(e.target.value)} placeholder="Paste text here"/><button className="primary-button" onClick={addText}>Add</button></div></div>}
+      {uploadOpen&&<div className="upload-panel"><h3>Add knowledge</h3>
+        <input ref={fileRef} type="file" accept="application/pdf" multiple disabled={uploading} onChange={(e)=>setPendingFiles(Array.from(e.target.files||[]))}/>
+        {pendingFiles.length>0&&<div className="pending-files">{pendingFiles.map((file)=><div className="source-chip" key={`${file.name}-${file.size}`}>{file.name}<button aria-label={`Remove ${file.name}`} onClick={()=>setPendingFiles(pendingFiles.filter((item)=>item!==file))}>×</button></div>)}</div>}
+        <button className="primary-button" style={{marginTop:'10px'}} disabled={uploading||pendingFiles.length===0} onClick={()=>uploadFiles(pendingFiles)}>Add PDF{pendingFiles.length>1?'s':''}</button>
+        <p className="document-status">PDF files up to 20 MB</p>
+        {uploading&&<div className="upload-progress" role="status"><span className="spinner"/><span>{uploadStatus}</span></div>}
+        {!uploading&&uploadStatus&&<p className="document-status" role="status">{uploadStatus}</p>}
+        <hr/><div className="text-row"><input value={textName} onChange={(e)=>setTextName(e.target.value)} placeholder="Source name"/><textarea value={pastedText} onChange={(e)=>setPastedText(e.target.value)} placeholder="Paste text here"/><button className="primary-button" disabled={uploading||!pastedText.trim()} onClick={addText}>{uploading?'Adding…':'Add text'}</button></div>
+      </div>}
       <div className="chat-area">
         {messages.length===0&&<div style={{textAlign:'center',marginTop:'18%',color:'var(--muted)'}}><h2>Ask about your documents</h2><p>Upload PDFs or paste text, then choose knowledge sources.</p></div>}
         {messages.map((m,index)=><div key={m.id||index} className={`message-row ${m.role}`}><div className="message-bubble"><ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>{m.pending&&<div className="loading-dots"><i/><i/><i/></div>}{m.sources?.length>0&&<div className="source-list"><strong>Sources</strong><br/>{m.sources.map((s)=><button key={`${s.documentId}-${s.page}`} className="source-link" onClick={()=>window.open(`/documents?highlight=${encodeURIComponent(s.documentId)}&page=${s.page}`,'_blank')}>[{s.id}] {s.documentName}, Page {s.page}</button>)}</div>}{m.role==='assistant'&&!m.pending&&m.content&&<div className="message-actions"><button onClick={()=>copyAnswer(m.content)}>Copy</button><button onClick={()=>{const last=messages.findLast((x)=>x.role==='user');if(last)sendQuestion(last.content)}}>Regenerate</button><button onClick={()=>navigator.share?navigator.share({title:'Document chat',text:m.content}):copyAnswer(location.href)}>Share</button></div>}</div></div>)}
